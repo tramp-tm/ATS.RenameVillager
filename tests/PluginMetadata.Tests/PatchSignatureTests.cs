@@ -22,6 +22,7 @@ internal static class PatchSignatureTests
             (Type: "Eremite.Controller.GameController", Method: "StartGame", Patch: "OnSettlementStarted"),
             (Type: "Eremite.Controller.GameController", Method: "OnDestroy", Patch: "OnSettlementEnding"),
             (Type: "Eremite.Characters.Villagers.Villager", Method: "SetUp", Patch: "OnVillagerSetup"),
+            (Type: "Eremite.Characters.Villagers.Villager", Method: "Die", Patch: "OnVillagerLeaving"),
             (Type: "Eremite.Characters.Villagers.Villager", Method: "Die", Patch: "OnVillagerDied"),
             (Type: "Eremite.Characters.Behaviours.FulfillNeeds", Method: "OnStart", Patch: "OnBreakStarted")
         };
@@ -58,16 +59,19 @@ internal static class PatchSignatureTests
             var patch = pluginType.GetMethods().Select(plugin.GetMethodDefinition)
                 .Single(m => plugin.GetString(m.Name) == target.Patch);
             var patchSignature = patch.DecodeSignature(provider, null);
-            var expected = target.Method is "OnStart" or "SetUp" ? new[] { target.Type } : Array.Empty<string>();
+            var leaving = target.Patch == "OnVillagerLeaving";
+            var expected = leaving ? new[] { target.Type, args[0] } :
+                target.Method is "OnStart" or "SetUp" ? new[] { target.Type } : Array.Empty<string>();
             Require((patch.Attributes & MethodAttributes.Static) != 0 && patchSignature.ReturnType == "Void"
                 && patchSignature.GenericParameterCount == 0 && patchSignature.ParameterTypes.SequenceEqual(expected),
                 "Patch signature mismatch: " + target.Patch);
             var parameters = patch.GetParameters().Select(plugin.GetParameter).Where(p => p.SequenceNumber > 0)
                 .OrderBy(p => p.SequenceNumber).Select(p => plugin.GetString(p.Name)).ToArray();
-            Require(parameters.SequenceEqual(expected.Length == 1 ? new[] { "__instance" } : Array.Empty<string>()),
+            Require(parameters.SequenceEqual(leaving ? new[] { "__instance", "__0" } :
+                expected.Length == 1 ? new[] { "__instance" } : Array.Empty<string>()),
                 "Harmony injection names changed: " + target.Patch);
             var attributes = patch.GetCustomAttributes().Select(plugin.GetCustomAttribute).ToArray();
-            var kind = target.Method == "OnDestroy" ? "HarmonyLib.HarmonyPrefix" : "HarmonyLib.HarmonyPostfix";
+            var kind = leaving || target.Method == "OnDestroy" ? "HarmonyLib.HarmonyPrefix" : "HarmonyLib.HarmonyPostfix";
             Require(attributes.Select(a => AttributeName(plugin, a)).Where(n => n == "HarmonyLib.HarmonyPrefix" ||
                 n == "HarmonyLib.HarmonyPostfix").SequenceEqual(new[] { kind }), "Unexpected patch type: " + target.Patch);
             var annotation = attributes.Single(a => AttributeName(plugin, a) == "HarmonyLib.HarmonyPatch");

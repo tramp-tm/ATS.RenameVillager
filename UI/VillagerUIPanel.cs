@@ -48,12 +48,13 @@ internal sealed class VillagerUIPanel : UIPanel
     public VillagerUIPanel(UIBase owner, Dictionary<int, Villager> villagers, string hotkey) :
         base(owner)
     {
-        if (_closeButton != null)
-        {
-            _closeButton.ButtonText.text = hotkey;
-        }
-
+        SetHotkey(hotkey);
         _villagersList = villagers;
+    }
+
+    internal void SetHotkey(string hotkey)
+    {
+        if (UIRoot && _closeButton != null) _closeButton.ButtonText.text = hotkey;
     }
 
     private void SyncVillagers()
@@ -145,7 +146,7 @@ internal sealed class VillagerUIPanel : UIPanel
             closeButtonObj.Destroy();
 
             _closeButton = UIFactory.CreateButton(closeHolder, "CloseButton", "X");
-            UIFactory.SetLayoutElement(_closeButton.Component.gameObject, minWidth: 25, minHeight: 25, 0, preferredWidth: 10);
+            UIFactory.SetLayoutElement(_closeButton.Component.gameObject, minWidth: 38, minHeight: 25, flexibleWidth: 0, preferredWidth: 38);
             // Unity can restore the selected state when the overlay is shown again.
             var colors = _closeButton.Component.colors;
             colors.selectedColor = colors.normalColor = new Color(0.63f, 0.32f, 0.31f);

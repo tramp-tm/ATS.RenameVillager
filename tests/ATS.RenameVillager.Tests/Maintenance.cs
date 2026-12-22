@@ -34,13 +34,13 @@ internal static partial class Stability
         var handlerType = typeof(VillagerUIPanel).GetField("_dataHandler", Hidden).FieldType;
         Check(!handlerType.IsPublic && handlerType.GetGenericArguments().SequenceEqual(new[] { typeof(VillagerCell) }),
             "list adapter only depends on the cell type");
-        Check(PluginConfig.OpinionThreshold == 10, "default opinion probability remains ten percent");
+        Check(PluginConfig.OpinionThreshold.Value == 10, "default opinion probability remains ten percent");
         foreach (var value in new[] { -1, 0, 37, 100, 101 })
         {
-            PluginConfig.OpinionThreshold = value;
-            Check(PluginConfig.OpinionThreshold == Math.Clamp(value, 0, 100), $"opinion probability range: {value}");
+            PluginConfig.OpinionThreshold.Value = value;
+            Check(PluginConfig.OpinionThreshold.Value == Math.Clamp(value, 0, 100), $"opinion probability range: {value}");
         }
-        PluginConfig.OpinionThreshold = 10;
+        PluginConfig.OpinionThreshold.Value = 10;
         Check(log.Count(line => line.StartsWith("Info:") && line.Contains("is loaded!")) == 1, "one startup notification");
         Plugin.UniverseLog("notice", LogType.Warning);
         Plugin.UniverseLog("failure", LogType.Exception);
@@ -68,6 +68,26 @@ internal static partial class Stability
 
         if (!UniversalUI.Root.Enabled) VillagerUI.Toggle();
         var close = UIFactory.Buttons["CloseButton"];
+        var binding = PluginConfig.PanelHotkey;
+        Check(Enum.GetNames<PanelKey>().SequenceEqual(Enumerable.Range(1, 12).Select(i => "F" + i)),
+            "Mods offers only F1 through F12");
+        Check(binding.Value == PanelKey.F9 && close.ButtonText.text == "F9", "default panel hotkey");
+        binding.Value = PanelKey.F12;
+        KeyboardShortcut.Pressed = true;
+        plugin.Update();
+        Check(UniversalUI.Root.Enabled && close.ButtonText.text == "F12", "rebind updates caption and releases F9");
+        KeyboardShortcut.PressedKey = KeyCode.F12;
+        plugin.Update();
+        Check(!UniversalUI.Root.Enabled, "F12 toggles immediately without restart");
+        binding.Value = PanelKey.F1;
+        KeyboardShortcut.PressedKey = KeyCode.F1;
+        plugin.Update();
+        Check(UniversalUI.Root.Enabled && close.ButtonText.text == "F1", "change shortcut while panel is hidden");
+        KeyboardShortcut.Pressed = false;
+        KeyboardShortcut.PressedKey = KeyCode.F9;
+        binding.Value = (PanelKey)KeyCode.F13;
+        Check(binding.Value == PanelKey.F9 && close.ButtonText.text == "F9", "invalid numeric key resets binding and caption to F9");
+        binding.Value = PanelKey.F9;
         close.OnClick();
         VillagerUI.Toggle();
         var colors = close.Component.colors;
@@ -283,6 +303,99 @@ internal static partial class Stability
         Check(clicks == 2, "recycled building cell calls only its latest handler");
     }
 
+    private sealed class OpinionRoll : System.Random
+    {
+        public double Value;
+        public int Rolls;
+        public override double NextDouble() { Rolls++; return Value; }
+    }
+
+    private static void CheckMoodTriggers(Plugin plugin, Villager v, Dictionary<int, Villager> roster, List<string> news)
+    {
+        var path = Path.Combine(Paths.ConfigPath, "opinions.ini");
+        var original = File.ReadAllBytes(path);
+        var count = news.Count;
+        var clock = Serviceable.GameTimeService;
+        var seasons = Serviceable.CalendarService.OnSeasonChanged;
+        var other = roster[95] = new Villager { Id = 95, externalName = "Bob", raceModel = v.raceModel };
+        var unnamed = roster[96] = new Villager { Id = 96, externalName = null };
+        try
+        {
+            File.WriteAllLines(path, new[] { "[happy]", "happy", "[normal]", "normal", "[sad]", "sad" });
+            OpinionsManager.LoadOpinions(path);
+            plugin.Update();
+            plugin.Update();
+            Check(news.Count == count && seasons.Subscribers == 1, "silent initial resolve snapshot and one season listener");
+            v.Impact = -8;
+            other.Impact = 7;
+            clock.Time = 1.99f;
+            plugin.Update();
+            Check(news.Count == count, "no early personal reaction");
+            clock.Time = 2;
+            plugin.Update();
+            Check(news.Skip(count).SequenceEqual(new[] { "Alice normal" }), "individual drop by eight, not race average or smaller change");
+            v.Impact = 0;
+            clock.Time = 4;
+            plugin.Update();
+            Check(news.Count == count + 2 && news.Last() == "Alice happy", "rise by eight uses new mood");
+            Eremite.Controller.GameController.IsGameActive = false;
+            var before = news.Count;
+            seasons.Change();
+            v.Impact = -20;
+            other.Impact = -20;
+            plugin.Update();
+            Check(news.Count == before, "no reaction in season frame");
+            Time.frameCount++;
+            plugin.Update();
+            plugin.Update();
+            Check(news.Skip(before).OrderBy(s => s).SequenceEqual(new[] { "Alice sad", "Bob sad" }),
+                "paused next frame merges season and personal drops exactly once per villager");
+            clock.Time = 6;
+            plugin.Update();
+            Check(news.Count == before + 2 && unnamed.ImpactReads == 0, "no repeated reaction or monitoring unnamed residents");
+            PluginConfig.OpinionThreshold.Value = 0;
+            var reads = v.ImpactReads;
+            seasons.Change();
+            Time.frameCount++;
+            plugin.Update();
+            Check(v.ImpactReads == reads && seasons.Subscribers == 0, "zero probability cancels pending season and monitoring");
+            var roll = new OpinionRoll();
+            var triggers = new OpinionTriggers(roll);
+            var sample = new Dictionary<int, Villager> { [v.Id] = v };
+            PluginConfig.OpinionThreshold.Value = 10;
+            triggers.Update(sample);
+            void Season(double chance)
+            {
+                roll.Value = chance;
+                seasons.Change();
+                Time.frameCount++;
+                triggers.Update(sample);
+            }
+            Season(0.025);
+            Check(news.Count == before + 2 && roll.Rolls == 1, "season rejects a roll at 2.5 percent");
+            Season(0.0249);
+            Check(news.Count == before + 3 && news.Last() == "Alice sad", "fractional season probability is not rounded down");
+            v.Impact = 0;
+            Season(0.05);
+            Check(news.Count == before + 4 && news.Last() == "Alice happy" && roll.Rolls == 3,
+                "combined season and sharp rise use one full-rate roll");
+            triggers.Reset();
+            PluginConfig.OpinionThreshold.Value = 100;
+            plugin.Update();
+            Check(news.Count == before + 4 && seasons.Subscribers == 1, "re-enable starts with fresh baseline");
+        }
+        finally
+        {
+            Eremite.Controller.GameController.IsGameActive = true;
+            roster.Remove(95);
+            roster.Remove(96);
+            v.Impact = 0;
+            File.WriteAllBytes(path, original);
+            OpinionsManager.LoadOpinions(path);
+            news.RemoveRange(count, news.Count - count);
+        }
+    }
+
     private static void CheckOpinions(FulfillNeeds task, List<string> news)
     {
         var path = Path.Combine(Paths.ConfigPath, "opinions.ini");
@@ -310,13 +423,33 @@ internal static partial class Stability
             OpinionsManager.Clear();
             var before = news.Count;
             Invoke("OnBreakStarted", null, task);
-            Check(PluginConfig.ShowOpinion && news.Count == before, "empty opinions do not mask enabled setting or publish news");
+            Check(PluginConfig.ShowOpinion.Value && news.Count == before, "empty opinions do not mask enabled setting or publish news");
             var logCount = log.Count;
             File.WriteAllLines(path, new[] { "  # heading", "; note", "[happy]", "  ; skipped", "# skipped", "text; #1" });
             OpinionsManager.LoadOpinions(path);
             Check(log.Count == logCount && OpinionsManager.CountFor("[happy]") == 1, "standalone comments ignored without warnings");
             Invoke("OnBreakStarted", null, task);
             Check(news.Last() == "Alice text; #1", "inline comment markers remain in opinion");
+            File.WriteAllLines(path, new[] { "[happy]", "happy", "[normal]", "normal", "[sad]", "sad" });
+            OpinionsManager.LoadOpinions(path);
+            Serviceable.ResolveService.CurrentThreshold = 12;
+            Invoke("OnBreakStarted", null, task);
+            Check(news.Last() == "Alice normal", "decadence raises the threshold above personal resolve");
+            Serviceable.ResolveService.CurrentThreshold = 11;
+            Invoke("OnBreakStarted", null, task);
+            Check(news.Last() == "Alice happy", "personal resolve at current threshold is happy");
+            Serviceable.ResolveService.CurrentThreshold = 10;
+            var leaving = typeof(Plugin).GetMethod("OnVillagerLeaving", Hidden);
+            void Loss(VillagerLossType kind) => leaving?.Invoke(null, new object[] { v, kind });
+            before = news.Count;
+            Loss(VillagerLossType.Death);
+            Loss(VillagerLossType.Exile);
+            PluginConfig.OpinionThreshold.Value = 0;
+            Loss(VillagerLossType.Leave);
+            PluginConfig.OpinionThreshold.Value = 100;
+            Check(news.Count == before, "death, exile and zero chance do not give a last word");
+            Loss(VillagerLossType.Leave);
+            Check(news.Count == before + 1 && news.Last() == "Alice happy", "leaving uses individual mood before removal");
             void Preview(string line, string expected, string scenario)
             {
                 File.WriteAllLines(path, new[] { "[happy]", line });

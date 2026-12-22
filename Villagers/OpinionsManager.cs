@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using Eremite.Characters.Villagers;
-using Eremite.Services;
 
 namespace ATS.RenameVillager;
 
@@ -13,7 +11,6 @@ internal static class OpinionsManager
     private const string _normal = "[normal]";
     private const string _sad = "[sad]";
     private static readonly Dictionary<string, List<string>> Opinions = new(StringComparer.Ordinal);
-    private static readonly System.Random Generator = new();
 
     internal static void Clear() => Opinions.Clear();
     internal static bool HasAnyOpinions => Opinions.Count != 0;
@@ -76,22 +73,12 @@ internal static class OpinionsManager
         return message.Substring(0, end).TrimEnd() + "…";
     }
 
-    public static string GetRandomOpinion(Villager villager)
+    internal static string GetRandomOpinion(string name, int resolve, int threshold, Random random)
     {
-        if (!villager || !villager.raceModel || string.IsNullOrWhiteSpace(villager.externalName)
-            || Serviceable.EffectsService == null) return null;
-
-        if (Generator.Next(100) >= PluginConfig.OpinionThreshold) return null;
-
-        int resolve = VillagerEntry.Resolve(villager);
-        var threshold = Serviceable.EffectsService.GetReputationTreshold(villager.raceModel);
-
         var key = resolve >= threshold ? _happy : resolve <= 0 ? _sad : _normal;
 
         if (!Opinions.TryGetValue(key, out var list)) return null;
 
-        var opinion = list[Generator.Next(list.Count)];
-
-        return $"{villager.externalName} {opinion}";
+        return $"{name} {list[random.Next(list.Count)]}";
     }
 }

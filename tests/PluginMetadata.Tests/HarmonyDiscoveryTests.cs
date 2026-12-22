@@ -33,8 +33,8 @@ internal static class HarmonyDiscoveryTests
         var patches = harmony.GetType("HarmonyLib.PatchTools", true)
             .GetMethod("GetPatchMethods", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
         var discovered = (System.Collections.ICollection)patches.Invoke(null, new object[] { plugin, false });
-        if (discovered.Count != 5) throw new Exception("Expected five Harmony patches, got " + discovered.Count);
-        Console.WriteLine("PASS: HarmonyX discovers five patch methods");
+        if (discovered.Count != 6) throw new Exception("Expected six Harmony patches, got " + discovered.Count);
+        Console.WriteLine("PASS: HarmonyX discovers six patch methods");
         foreach (var name in new[] { "Prepare", "Cleanup", "TargetMethod", "TargetMethods" })
         {
             var method = Find(plugin, name);

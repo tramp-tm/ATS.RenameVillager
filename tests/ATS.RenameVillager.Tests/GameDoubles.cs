@@ -64,11 +64,16 @@ namespace BepInEx.Configuration
     }
     public class ConfigEntry<T>(ConfigDescription description)
     {
+        public event EventHandler SettingChanged;
         private T _value;
         public T Value
         {
             get => _value;
-            set => _value = description.AcceptableValues == null ? value : (T)description.AcceptableValues.Clamp(value);
+            set
+            {
+                _value = description.AcceptableValues == null ? value : (T)description.AcceptableValues.Clamp(value);
+                SettingChanged?.Invoke(this, EventArgs.Empty);
+            }
         }
     }
     public class ConfigFile
@@ -78,14 +83,17 @@ namespace BepInEx.Configuration
     }
     public class KeyboardShortcut
     {
-        public KeyboardShortcut(KeyCode key, KeyCode[] more) { }
+        public KeyboardShortcut(KeyCode key, params KeyCode[] more) { MainKey = key; }
+        public KeyCode MainKey { get; }
+        public static KeyCode PressedKey = KeyCode.F9;
         public static bool Pressed;
         public static int Polls;
-        public bool IsDown() { Polls++; return Pressed; }
+        public bool IsDown() { Polls++; return Pressed && PressedKey == MainKey; }
     }
 }
 namespace UnityEngine
 {
+    public static class Time { public static int frameCount; }
     public class Object
     {
         public bool Dead;
@@ -95,7 +103,7 @@ namespace UnityEngine
         public override bool Equals(object obj) => ReferenceEquals(this, obj);
         public override int GetHashCode() => base.GetHashCode();
     }
-    public enum KeyCode { F9 }
+    public enum KeyCode { None, A, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13 }
     public enum LogType { Log, Warning, Error, Exception, Assert }
     public enum TextAnchor { MiddleLeft }
     public record struct Vector2(float x, float y);
@@ -199,6 +207,8 @@ namespace Eremite.Services
     }
     public class Hooks : IInputService
     {
+        public float Time;
+        public UniRx.Seasons OnSeasonChanged = new();
         public Hooks Language => this;
         public string Value = "en-US";
         public Hooks OnFocusTransformRequested => this;
@@ -220,6 +230,8 @@ namespace Eremite.Services
         public void HarvestShortcut() { if (!IsLocked()) HarvestMode = !HarvestMode; }
         public string GetColoredCounter(int value, bool forceNoPlus) => value.ToString();
         public int GetReputationTreshold(Model.RaceModel model) => 10;
+        public int CurrentThreshold = 10;
+        public int GetMinResolveForReputation(string race) => CurrentThreshold;
         public List<string> Messages = new();
         public string LastDescription;
         public bool RejectNews;
@@ -263,7 +275,26 @@ namespace Eremite.Services
             Slot = slot;
         }
     }
-    public class Serviceable { public static Hooks NewsService = new(), EffectsService = new(), BuildingsService = new(); }
+    public class Serviceable
+    {
+        public static Hooks NewsService = new(), EffectsService = new(), BuildingsService = new(), ResolveService = new();
+        public static Hooks GameTimeService = new(), CalendarService = new();
+    }
+}
+namespace UniRx
+{
+    public class Seasons
+    {
+        private Action<Eremite.Model.Season> changed;
+        public int Subscribers => changed?.GetInvocationList().Length ?? 0;
+        public void Change() => changed?.Invoke(Eremite.Model.Season.Storm);
+        public IDisposable Subscribe(Action<Eremite.Model.Season> listener)
+        {
+            changed += listener;
+            return new Subscription(() => changed -= listener);
+        }
+        private sealed class Subscription(Action remove) : IDisposable { public void Dispose() => remove(); }
+    }
 }
 namespace Eremite.Controller
 {
@@ -331,6 +362,7 @@ namespace Eremite.Buildings.UI
 namespace Eremite.Model.Sound { public class SoundModel { } }
 namespace Eremite.Model
 {
+    public enum Season { Drizzle, Clearance, Storm }
     public class RaceModel : UnityEngine.Object
     {
         public float initialResolve = 12;
@@ -340,7 +372,7 @@ namespace Eremite.Model
 }
 namespace Eremite.Characters.Villagers
 {
-    public enum VillagerLossType { Death }
+    public enum VillagerLossType { None, Death, Leave, Exile }
     public class State
     {
         public string name = "initial";
@@ -366,7 +398,8 @@ namespace Eremite.Characters.Villagers
         public bool HasWorkplace() => Work != null;
         public Buildings.ProductionBuilding GetWorkplace() => Work;
         public bool IsAlive() => Alive;
-        public int GetResolveImpact() => 0;
+        public int Impact, ImpactReads;
+        public int GetResolveImpact() { ImpactReads++; return Impact; }
         public void SetUp() { }
         public void Pick() { if (!MB.InputService.HarvestMode) Picks++; }
         public void Die(VillagerLossType loss, string reason, bool show, float duration, Model.Sound.SoundModel sound) { }

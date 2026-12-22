@@ -42,7 +42,7 @@ internal static class VillagerUI
             if (!Available) throw new InvalidOperationException("UniverseLib overlay is unavailable");
             if (Villagers != null && !Villagers.UIRoot) ReleasePanels();
             if (show && !_overlay.Enabled) UniversalUI.SetUIActive(MyPluginInfo.PLUGIN_GUID, true);
-            Villagers ??= new VillagerUIPanel(_overlay, _roster, PluginConfig.ShowPanel.Value.ToString());
+            Villagers ??= new VillagerUIPanel(_overlay, _roster, PluginConfig.PanelHotkey.Value.ToString());
             Villagers.SetActive(true);
             RefreshRoster();
         }

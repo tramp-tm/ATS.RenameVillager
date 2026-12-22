@@ -419,9 +419,9 @@ internal static partial class Stability
         news.Add("foreign");
         var task = new FulfillNeeds { villager = v };
         void Break() => Invoke("OnBreakStarted", null, task);
-        PluginConfig.OpinionThreshold = 100;
+        PluginConfig.OpinionThreshold.Value = 100;
         Break();
-        PluginConfig.ShowOpinion = true;
+        PluginConfig.ShowOpinion.Value = true;
         Invoke("OnBreakStarted", null, new object[] { null });
         Invoke("OnBreakStarted", null, new FulfillNeeds { villager = new Villager() });
         v.Dead = true;
@@ -433,10 +433,10 @@ internal static partial class Stability
         v.externalName = null;
         Break();
         v.externalName = "Alice";
-        PluginConfig.OpinionThreshold = 0;
+        PluginConfig.OpinionThreshold.Value = 0;
         Break();
         Check(news.SequenceEqual(new[] { "foreign" }), "disabled, destroyed, unnamed and zero chance preserve news");
-        PluginConfig.OpinionThreshold = 100;
+        PluginConfig.OpinionThreshold.Value = 100;
         Serviceable.NewsService.RejectNews = true;
         for (var i = 0; i < 10; i++) Break();
         Serviceable.NewsService.RejectNews = false;
@@ -445,6 +445,7 @@ internal static partial class Stability
         Break();
         Check(news.SequenceEqual(new[] { "foreign", "Alice welcome" }), "publish one config-relative opinion");
         CheckOpinions(task, news);
+        CheckMoodTriggers(plugin, v, roster, news);
         ChooserFocus(plugin, v, roster);
         Housing(plugin, v, roster);
         Assignment(v);
@@ -481,6 +482,7 @@ internal static partial class Stability
         Invoke("OnDestroy", duplicate);
         Invoke("OnSettlementEnding");
         Invoke("OnSettlementEnding");
+        Check(Serviceable.CalendarService.OnSeasonChanged.Subscribers == 0, "season listener detached at settlement end");
         before = ScrollPool<VillagerCell>.Refreshes;
         Invoke("OnVillagerSetup", null, v);
         Invoke("OnVillagerDied");
@@ -564,7 +566,8 @@ internal static partial class Stability
         Check(VillagerUI.Villagers != null && !OpinionsManager.HasAnyOpinions && restarted.Logger.Lines.Count(s => s.Contains("DecoderFallbackException")) == 1
             && KeyboardShortcut.Polls == polls + 1, "bad optional file does not disable panels or duplicate shortcuts");
         Invoke("OnDestroy", restarted);
-        Check(PluginConfig.ShowPanel == null && !OpinionsManager.HasAnyOpinions, "clear configuration bindings and opinions");
+        Check(PluginConfig.PanelHotkey == null && PluginConfig.ShowOpinion == null && PluginConfig.OpinionThreshold == null
+            && !OpinionsManager.HasAnyOpinions, "clear configuration bindings and opinions");
     }
 
     static int Main()
