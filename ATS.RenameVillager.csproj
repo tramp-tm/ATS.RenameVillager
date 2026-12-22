@@ -40,6 +40,7 @@
         <Reference Include="$(GameManagedPath)/UnityEngine.UI.dll" GameAssembly="true" Private="false" />
         <Reference Include="$(GameManagedPath)/Unity.TextMeshPro.dll" GameAssembly="true" Private="false" />
         <Reference Include="$(GameManagedPath)/Sirenix.Serialization.dll" GameAssembly="true" Private="false" />
+        <Reference Include="$(GameManagedPath)/UniRx.dll" GameAssembly="true" Private="false" />
         <Reference Include="lib/UniverseLib.Mono.dll" Private="true" />
         <None Update="assets/*.*" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>

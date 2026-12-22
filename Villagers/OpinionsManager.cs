@@ -42,7 +42,7 @@ internal static class OpinionsManager
         {
             var trimmed = line.Trim();
 
-            if (string.IsNullOrWhiteSpace(trimmed)) continue;
+            if (trimmed.Length == 0 || trimmed[0] is ';' or '#') continue;
 
             if (trimmed.StartsWith("[", StringComparison.Ordinal))
             {
@@ -60,6 +60,22 @@ internal static class OpinionsManager
         if (rejected > 0) Plugin.LogWarning($"opinions.ini: ignored {rejected} invalid lines");
     }
 
+    internal static string Preview(string message, int nameLength)
+    {
+        const int limit = 55;
+        if (message.Length <= limit) return message;
+
+        // Keep some of the first word if only the name would fit.
+        var end = limit - 1;
+        while (end > nameLength && !char.IsWhiteSpace(message[end])) end--;
+        if (end <= nameLength)
+        {
+            end = limit - 1;
+            if (char.IsHighSurrogate(message[end - 1])) end--;
+        }
+        return message.Substring(0, end).TrimEnd() + "…";
+    }
+
     public static string GetRandomOpinion(Villager villager)
     {
         if (!villager || !villager.raceModel || string.IsNullOrWhiteSpace(villager.externalName)
@@ -67,7 +83,7 @@ internal static class OpinionsManager
 
         if (Generator.Next(100) >= PluginConfig.OpinionThreshold) return null;
 
-        int resolve = villager.raceModel.initialResolve.RoundToInt() + villager.GetResolveImpact();
+        int resolve = VillagerEntry.Resolve(villager);
         var threshold = Serviceable.EffectsService.GetReputationTreshold(villager.raceModel);
 
         var key = resolve >= threshold ? _happy : resolve <= 0 ? _sad : _normal;

@@ -9,7 +9,7 @@ internal static class PluginConfig
     private static ConfigEntry<bool> _showOpinion;
     public static bool ShowOpinion
     {
-        get => _showOpinion.Value && OpinionsManager.HasAnyOpinions;
+        get => _showOpinion.Value;
         set
         {
             _showOpinion.Value = value;
@@ -24,7 +24,8 @@ internal static class PluginConfig
     internal static void Initialize()
     {
         _showOpinion = BindConfigParam("ShowOpinion", false, "Show a message with a villager's opinion");
-        _opinionThreshold = BindConfigParam("OpinionThreshold", 10, "Probability of villager's opinion (%)");
+        _opinionThreshold = BindConfigParam("OpinionThreshold", 10, "Probability of villager's opinion (%)",
+            new AcceptableValueRange<int>(0, 100));
         ShowPanel = BindHotkey();
     }
 
@@ -56,15 +57,10 @@ internal static class PluginConfig
     }
 
 
-    private static ConfigEntry<T> BindConfigParam<T>(string configDefinitionName, T defaultValue, string description)
+    private static ConfigEntry<T> BindConfigParam<T>(string configDefinitionName, T defaultValue, string description,
+        AcceptableValueBase range = null)
     {
         var configDefinition = new ConfigDefinition(MyPluginInfo.PLUGIN_NAME, configDefinitionName);
-        var configDescription = new ConfigDescription(description, null, []);
-        var bind = Plugin.Instance.Config.Bind<T>(
-            configDefinition,
-            defaultValue,
-            configDescription
-        );
-        return bind;
+        return Plugin.Instance.Config.Bind(configDefinition, defaultValue, new ConfigDescription(description, range));
     }
 }

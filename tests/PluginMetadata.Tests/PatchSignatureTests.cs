@@ -19,11 +19,11 @@ internal static class PatchSignatureTests
         var provider = new TypeNames();
         var targets = new[]
         {
-            (Type: "Eremite.Controller.GameController", Method: "StartGame", Patch: "HookEveryGameStart"),
-            (Type: "Eremite.Controller.GameController", Method: "OnDestroy", Patch: "HookEveryGameStop"),
-            (Type: "Eremite.Characters.Villagers.Villager", Method: "SetUp", Patch: "onAddVillager"),
-            (Type: "Eremite.Characters.Villagers.Villager", Method: "Die", Patch: "onDelVillager"),
-            (Type: "Eremite.Characters.Behaviours.FulfillNeeds", Method: "OnStart", Patch: "villagerIsHavingBreak")
+            (Type: "Eremite.Controller.GameController", Method: "StartGame", Patch: "OnSettlementStarted"),
+            (Type: "Eremite.Controller.GameController", Method: "OnDestroy", Patch: "OnSettlementEnding"),
+            (Type: "Eremite.Characters.Villagers.Villager", Method: "SetUp", Patch: "OnVillagerSetup"),
+            (Type: "Eremite.Characters.Villagers.Villager", Method: "Die", Patch: "OnVillagerDied"),
+            (Type: "Eremite.Characters.Behaviours.FulfillNeeds", Method: "OnStart", Patch: "OnBreakStarted")
         };
         var pluginType = FindType(plugin, "ATS.RenameVillager.Plugin");
         var patchedMethods = 0;
@@ -58,7 +58,7 @@ internal static class PatchSignatureTests
             var patch = pluginType.GetMethods().Select(plugin.GetMethodDefinition)
                 .Single(m => plugin.GetString(m.Name) == target.Patch);
             var patchSignature = patch.DecodeSignature(provider, null);
-            var expected = target.Method == "OnStart" ? new[] { target.Type } : Array.Empty<string>();
+            var expected = target.Method is "OnStart" or "SetUp" ? new[] { target.Type } : Array.Empty<string>();
             Require((patch.Attributes & MethodAttributes.Static) != 0 && patchSignature.ReturnType == "Void"
                 && patchSignature.GenericParameterCount == 0 && patchSignature.ParameterTypes.SequenceEqual(expected),
                 "Patch signature mismatch: " + target.Patch);
