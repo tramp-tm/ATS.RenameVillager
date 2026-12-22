@@ -1,64 +1,45 @@
-using System;
-using System.Collections.Generic;
 using BepInEx.Configuration;
 using UnityEngine;
 
 namespace ATS.RenameVillager;
 
+// The Mods tab builds its dropdown from the configuration enum.
+internal enum PanelKey
+{
+    F1 = KeyCode.F1, F2 = KeyCode.F2, F3 = KeyCode.F3, F4 = KeyCode.F4,
+    F5 = KeyCode.F5, F6 = KeyCode.F6, F7 = KeyCode.F7, F8 = KeyCode.F8,
+    F9 = KeyCode.F9, F10 = KeyCode.F10, F11 = KeyCode.F11, F12 = KeyCode.F12
+}
+
 internal static class PluginConfig
 {
-    public static Dictionary<ConfigEntry<KeyboardShortcut>, Action> renameVillagersShortcuts = new();
-    
-    private static ConfigEntry<bool> _showOpinion = BindConfigParam("ShowOpinion", false, "Show a message with a villager's opinion");
-    public static bool ShowOpinion 
+    internal static ConfigEntry<bool> ShowOpinion { get; private set; }
+    internal static ConfigEntry<int> OpinionThreshold { get; private set; }
+    internal static ConfigEntry<PanelKey> PanelHotkey { get; private set; }
+
+    internal static void Initialize(ConfigFile config)
     {
-        get => _showOpinion.Value && OpinionsManager.hasAnyOpinions();
-        set
-        {
-            _showOpinion.Value = value;
-            Plugin.Instance.Config.Save();
-        }
+        ConfigEntry<T> Bind<T>(string key, T value, string description, AcceptableValueBase range = null) =>
+            config.Bind(new ConfigDefinition(MyPluginInfo.PLUGIN_NAME, key), value, new ConfigDescription(description, range));
+
+        ShowOpinion = Bind("ShowOpinion", false, "Show a message with a villager's opinion");
+        OpinionThreshold = Bind("OpinionThreshold", 10, "Probability of villager's opinion (%)",
+            new AcceptableValueRange<int>(0, 100));
+        PanelHotkey = Bind("RenameVillagersPanel", PanelKey.F9, "Toggle the villagers panel (F1-F12)");
+        NormalizeHotkey(null, System.EventArgs.Empty);
+        PanelHotkey.SettingChanged += NormalizeHotkey;
     }
 
-    public static ConfigEntry<KeyboardShortcut> ShowPanel = BindHotkey();
-
-    private static ConfigEntry<int> _opinionThreshold = BindConfigParam("OpinionThreshold", 10, "Probability of villager's opinion (%)"); 
-    public static int OpinionThreshold 
+    internal static void Reset()
     {
-        get => _opinionThreshold.Value;
-        set
-        {
-            _opinionThreshold.Value = value;
-            Plugin.Instance.Config.Save();
-        }
+        if (PanelHotkey != null) PanelHotkey.SettingChanged -= NormalizeHotkey;
+        ShowOpinion = null;
+        OpinionThreshold = null;
+        PanelHotkey = null;
     }
 
-    private static ConfigEntry<KeyboardShortcut> BindHotkey()
+    private static void NormalizeHotkey(object sender, System.EventArgs args)
     {
-        var renameVillagersPanelHotkeyDefault = new KeyboardShortcut(KeyCode.F9, Array.Empty<KeyCode>());
-        var bind = BindConfigParam(
-            "RenameVillagersPanel",
-            renameVillagersPanelHotkeyDefault,
-            "Show Rename Villagers Panel"
-        );
-
-        renameVillagersShortcuts.Add(
-            bind,
-            Plugin.ShowPanel
-        );
-        return bind;
-    }
-
-
-    private static ConfigEntry<T> BindConfigParam<T>(string configDefinitionName, T defaultValue, string description)
-    {
-        var configDefinition = new ConfigDefinition(PluginInfo.PLUGIN_NAME, configDefinitionName);
-        var configDescription = new ConfigDescription(description, null, []);
-        var bind = Plugin.Instance.Config.Bind<T>(
-            configDefinition,
-            defaultValue,
-            configDescription
-        );
-        return bind;
+        if (!System.Enum.IsDefined(typeof(PanelKey), PanelHotkey.Value)) PanelHotkey.Value = PanelKey.F9;
     }
 }

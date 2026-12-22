@@ -1,98 +1,174 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using BepInEx;
+using BepInEx.Configuration;
 using Eremite;
-using Eremite.Buildings;
 using Eremite.Characters.Behaviours;
 using Eremite.Characters.Villagers;
 using Eremite.Controller;
 using Eremite.Model.Sound;
-using Eremite.Services;
 using HarmonyLib;
 using UnityEngine;
 using UniverseLib;
-using UniverseLib.Config;
-using UniverseLib.Input;
-using UniverseLib.UI;
 
 namespace ATS.RenameVillager
 {
-    [BepInPlugin(PluginInfo.PLUGIN_GUID, PluginInfo.PLUGIN_NAME, PluginInfo.PLUGIN_VERSION)]
+    [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
     public class Plugin : BaseUnityPlugin
     {
-        public static Plugin Instance { get; private set; }
-        private Harmony harmony;
+        internal static Plugin Instance { get; private set; }
+        private Harmony _harmony;
+        private bool _active;
+        private bool _uiReady;
+        private static Dictionary<int, Villager> _roster;
+        private static readonly OpinionTriggers Opinions = new(new System.Random());
+        internal static bool InSettlement => Instance && Instance._active && _roster != null;
+        internal static bool Owns(Villager v) => InSettlement && v && _roster.TryGetValue(v.Id, out var current)
+            && ReferenceEquals(v, current) && v.IsAlive();
 
-        // private static PluginConfig _pluginConfig;
-        private static Dictionary<int, Villager> _villagersServiceVillagers = new();
-        public static void LogInfo(object obj) => Instance.Logger.LogInfo(obj);
+        private static void LogInfo(object obj) { if (Instance) Instance.Logger.LogInfo(obj); }
+        internal static void LogError(Exception error) { if (Instance) Instance.Logger.LogError(error); }
 
-        public static void UniverseLog(string obj, LogType lt) =>
-            Instance.Logger.LogInfo($"UniverseLog [{lt}]: " + obj);
-        // private static Dictionary<ConfigEntry<KeyboardShortcut>, Action> _renameVillagersShortcuts = new();
+        internal static void LogWarning(string message) { if (Instance) Instance.Logger.LogWarning(message); }
 
-        public static UIBase OverlayUiBase { get; private set; }
-        internal static VillagerUIPanel vPanel;
-        internal static BuildingsUIPanel bPanel;
+        internal static void UniverseLog(string obj, LogType lt)
+        {
+            if (!Instance) return;
+            var message = $"UniverseLog [{lt}]: {obj}";
+            if (lt == LogType.Warning) LogWarning(message);
+            else if (lt is LogType.Error or LogType.Exception or LogType.Assert) Instance.Logger.LogError(message);
+            else LogInfo(message);
+        }
+
+        private KeyboardShortcut _panelShortcut;
+
+        private void UpdateShortcut(object sender, EventArgs args)
+        {
+            var key = PluginConfig.PanelHotkey.Value;
+            _panelShortcut = new KeyboardShortcut((KeyCode)key);
+            VillagerUI.Villagers?.SetHotkey(key.ToString());
+        }
 
         private void Awake()
         {
-            Logger.LogInfo($"Plugin {PluginInfo.PLUGIN_GUID} is loading...");
-
+            if (!ReferenceEquals(Instance, null)) return;
             Instance = this;
-            harmony = Harmony.CreateAndPatchAll(typeof(Plugin));
-            
-            var iniPath = Path.Combine(Paths.ConfigPath, "opinions.ini");
-            OpinionsManager.LoadOpinions(iniPath);
-            Logger.LogInfo($"Loaded {OpinionsManager.getTotals()}");
-            
-            Universe.Init(onInitialized: () => { }, logHandler: UniverseLog);
+            try
+            {
+                PluginConfig.Initialize(Config);
+                PluginConfig.PanelHotkey.SettingChanged += UpdateShortcut;
+                UpdateShortcut(null, EventArgs.Empty);
+                OpinionsManager.LoadOpinions(Path.Combine(Paths.ConfigPath, "opinions.ini"));
+                _harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
+                _harmony.PatchAll(typeof(Plugin));
+                Universe.Init(onInitialized: OnUiReady, logHandler: UniverseLog);
+                _active = true;
+                Logger.LogInfo($"Plugin {MyPluginInfo.PLUGIN_GUID} is loaded!");
+            }
+            catch (Exception error)
+            {
+                Logger.LogFatal(error);
+                OnDestroy();
+            }
+        }
 
-            Logger.LogInfo($"Plugin {PluginInfo.PLUGIN_GUID} is loaded!");
+        // UniverseLib retains this delegate. Do not capture a plugin or settlement.
+        private static void OnUiReady()
+        {
+            if (!Instance) return;
+            Instance._uiReady = true;
+            if (InSettlement) VillagerUI.Attach(_roster);
+        }
+
+        private void OnDestroy()
+        {
+            if (!ReferenceEquals(Instance, this)) return;
+            _active = _uiReady = false;
+            EndSettlement();
+            OpinionsManager.Clear();
+            if (PluginConfig.PanelHotkey != null) PluginConfig.PanelHotkey.SettingChanged -= UpdateShortcut;
+            PluginConfig.Reset();
+            try
+            {
+                _harmony?.UnpatchSelf();
+                _harmony = null;
+                Instance = null;
+            }
+            catch (Exception error)
+            {
+                // Retain the handle for a retry; hooks are already inert.
+                Logger.LogError(error);
+            }
         }
 
         [HarmonyPatch(typeof(GameController), nameof(GameController.StartGame))]
         [HarmonyPostfix]
-        private static void HookEveryGameStart()
+        private static void OnSettlementStarted()
         {
-            _villagersServiceVillagers = GameController.Instance.GameServices.VillagersService.Villagers;
-
-            if (OverlayUiBase == null)
+            if (!Instance || !Instance._active) return;
+            try
             {
-                OverlayUiBase = UniversalUI.RegisterUI<UIBase>(PluginInfo.PLUGIN_GUID, null);
+                var controller = GameController.Instance;
+                var next = controller is UnityEngine.Object unity && !unity
+                    ? null : controller?.GameServices?.VillagersService?.Villagers;
+                if (!ReferenceEquals(next, _roster))
+                {
+                    EndSettlement();
+                    _roster = next;
+                    if (next == null) return;
+                    foreach (var villager in next.Values) RestoreAlias(villager);
+                    Opinions.Update(next);
+                }
+                if (_roster != null && Instance._uiReady) VillagerUI.Attach(_roster);
             }
-
-            if (vPanel == null)
+            catch (Exception error)
             {
-                LogInfo($" Init panel");
-                // LogInfo($" 111 {PluginConfig.ShowPanel == null}");
-                // LogInfo($" 222 { PluginConfig.ShowPanel.Value }");
-                // LogInfo($" 3333 {OverlayUiBase == null}");
-
-                var hotkey = PluginConfig.ShowPanel.Value.ToString();
-                vPanel = new VillagerUIPanel(OverlayUiBase, _villagersServiceVillagers, hotkey);
+                LogError(error);
+                EndSettlement();
             }
-            vPanel.setVillagers(_villagersServiceVillagers);
-            vPanel.SetActive(true);
-            vPanel.RefreshPanel();
+        }
+
+        private static void RestoreAlias(Villager villager)
+        {
+            try { VillagerEntry.RestoreAlias(villager); }
+            catch (Exception error) { LogError(error); }
         }
 
         [HarmonyPatch(typeof(GameController), nameof(GameController.OnDestroy))]
         [HarmonyPrefix]
-        private static bool HookEveryGameStop()
+        private static void OnSettlementEnding() => EndSettlement();
+
+        private static void EndSettlement()
         {
-            _villagersServiceVillagers = new();
-            vPanel?.SetActive(false);
-            return true;
+            _roster = null;
+            Opinions.Reset();
+            VillagerUI.Detach();
+        }
+
+        internal static void ReportFailure(ref Type previous, Exception error)
+        {
+            if (previous == error.GetType()) return;
+            previous = error.GetType();
+            LogError(error);
         }
 
         [HarmonyPatch(typeof(Villager), nameof(Villager.SetUp))]
         [HarmonyPostfix]
-        private static void onAddVillager()
+        private static void OnVillagerSetup(Villager __instance)
         {
-            vPanel?.RefreshPanel();
+            if (!InSettlement) return;
+            RestoreAlias(__instance);
+            VillagerUI.Invalidate();
+        }
+
+        [HarmonyPatch(typeof(Villager), "Die", new Type[] {
+            typeof(VillagerLossType), typeof(string), typeof(bool), typeof(float), typeof(SoundModel)
+        })]
+        [HarmonyPrefix]
+        private static void OnVillagerLeaving(Villager __instance, VillagerLossType __0)
+        {
+            if (__0 == VillagerLossType.Leave) Opinions.TrySpeak(__instance);
         }
 
         [HarmonyPatch(typeof(Villager), "Die", new Type[] {
@@ -103,80 +179,25 @@ namespace ATS.RenameVillager
             typeof(SoundModel)
         })]
         [HarmonyPostfix]
-        private static void onDelVillager()
+        private static void OnVillagerDied()
         {
-            vPanel?.RefreshPanel();
+            if (InSettlement) VillagerUI.Invalidate();
         }
 
         [HarmonyPatch(typeof(FulfillNeeds), nameof(FulfillNeeds.OnStart))]
         [HarmonyPostfix]
-        private static void villagerIsHavingBreak(FulfillNeeds __instance)
-        {
-            LogInfo($"PluginConfig.ShowOpinion={PluginConfig.ShowOpinion} / PluginConfig.opinionThreshold={PluginConfig.OpinionThreshold}");
-            if (!PluginConfig.ShowOpinion) return;
-            
-            var villager = __instance.villager;
-            if (villager?.externalName == null) return;
-            
-            var message = OpinionsManager.GetRandomOpinion(villager);
-
-            if (message != null)
-                Serviceable.NewsService.PublishNews(message,message);
-        }
+        private static void OnBreakStarted(FulfillNeeds __instance) => Opinions.TrySpeak(__instance?.villager);
 
         internal void Update()
         {
-            if (!OverlayUiBase?.RootObject)
-                return;
+            if (!InSettlement) return;
+            Opinions.Update(_roster);
+            if (!_uiReady) return;
 
+            VillagerUI.Update();
             if (!GameController.IsGameActive || MB.InputService.IsLocked())
                 return;
-            var shortcutAction = GetShortcutAction();
-            if (shortcutAction != null)
-            {
-                shortcutAction.Invoke();
-            }
+            if (_panelShortcut.IsDown()) VillagerUI.Toggle();
         }
-
-        private static Action GetShortcutAction()
-        {
-            var matchingEntry = PluginConfig.renameVillagersShortcuts
-                .FirstOrDefault(entry => entry.Key.Value.IsDown());
-            return matchingEntry.Value;
-        }
-
-        public static void ShowPanel()
-        {
-            if (vPanel != null)
-            {
-                vPanel.ShowPanel();
-            }
-        }
-
-
-        // private void ddddd(Villager villager)
-        // {
-        //
-        //     // var camps = GameMB.BuildingsService.Camps;
-        //     // //.Values.MinBy<Camp, int>((Func<Camp, int>) (c => c.CountWorkers()));
-        //     //
-        //     // foreach (var camp in camps)
-        //     // {
-        //     //     LogInfo($"      {camp.Key} {camp.Value.ProductionBuildingState()}");
-        //     // }
-        //     //
-        //     // GameMB.BuildingsService.ProductionBuildings.Count();
-        //   var bb =  Serviceable.BuildingsService.ProductionBuildings
-        //       .Where<ProductionBuilding>((Func<ProductionBuilding, bool>) (b => b.AreWorkplacesActive && b.CountWorkers() < b.Workplaces.Length && b.IsNot<Relic>())).ToList<ProductionBuilding>();
-        //
-        //   
-        //   var building = bb.FirstOrDefault();
-        //   
-        //   var workplace = Array.IndexOf<int>(building.Workers, 0);
-        //
-        //   SetProfession(, building, workplace);
-        // }
-
-
     }
 }
