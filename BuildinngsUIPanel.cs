@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Eremite;
 using Eremite.Buildings;
 using Eremite.Characters.Villagers;
@@ -22,24 +21,28 @@ public class BuildingsUIPanel : UIPanel
     public override Vector2 DefaultAnchorMax => new(0.7f, 0.7f);
 
     public override bool CanDragAndResize => true;
-    
-    private  List<ProductionBuilding> buildings =>  Serviceable.BuildingsService.ProductionBuildings
-        .Where<ProductionBuilding>(
-            (Func<ProductionBuilding, bool>) (b => b.AreWorkplacesActive && b.CountWorkers() < b.Workplaces.Length && b.IsNot<Relic>()))
-        .ToList<ProductionBuilding>();
 
-    public static Villager currentVillager;
+    private readonly List<ProductionBuilding> _buildings = new();
+    internal Villager CurrentVillager { get; private set; }
 
-    private ListHandler<ProductionBuilding, BuildingCell> dataHandler;
-    private ScrollPool<BuildingCell> scrollPool;
-    public static Color darkColor = new Color(0.051f, 0.071f, 0.129f);
-    public static Color ligthColor = new Color(0.137f, 0.188f, 0.337f);
+    internal static int FindVacancy(ProductionBuilding building)
+    {
+        if (!building || !building.AreWorkplacesActive || !building.IsNot<Relic>()
+            || building.Workplaces == null || building.Workers == null
+            || string.IsNullOrWhiteSpace(building.Profession)
+            || building.CountWorkers() >= building.Workplaces.Length) return -1;
+        var slot = Array.IndexOf(building.Workers, 0);
+        return slot < building.Workplaces.Length ? slot : -1;
+    }
+
+    private ListHandler<ProductionBuilding, BuildingCell> _dataHandler;
+    private ScrollPool<BuildingCell> _scrollPool;
 
     public BuildingsUIPanel(UIBase owner, Villager v) : base(owner)
     {
-        currentVillager = v;
+        CurrentVillager = v;
     }
-    
+
     public override void ConstructUI()
     {
         base.ConstructUI();
@@ -50,29 +53,35 @@ public class BuildingsUIPanel : UIPanel
 
     public void FillPanel()
     {
-        dataHandler.RefreshData();
-        scrollPool.Refresh(true, true);
+        _buildings.Clear();
+        foreach (var building in Serviceable.BuildingsService.ProductionBuildings)
+            if (FindVacancy(building) >= 0) _buildings.Add(building);
+        _dataHandler.RefreshData();
+        _scrollPool.Refresh(true, true);
     }
-    
+
     protected override void ConstructPanelContent()
     {
-        dataHandler = new ListHandler<ProductionBuilding, BuildingCell>(() => { return buildings.Count; }, SetCell);
-        scrollPool = UIFactory.CreateScrollPool<BuildingCell>(this.ContentRoot, "BuildingsList",
-            out GameObject scrollObj, out GameObject scrollContent, darkColor);
-        scrollPool.Initialize(dataHandler);
-        // UIFactory.SetLayoutElement(scrollObj, flexibleHeight: 9999);
+        _dataHandler = new ListHandler<ProductionBuilding, BuildingCell>(() => _buildings.Count, SetCell);
+        _scrollPool = UIFactory.CreateScrollPool<BuildingCell>(ContentRoot, "BuildingsList", out _, out _, darkColor);
+        _scrollPool.Initialize(_dataHandler);
     }
 
-    private void SetCell(PanelCell cell, int index)
+    private void SetCell(BuildingCell cell, int index)
     {
-        if (index >= buildings.Count)
+        if (index >= _buildings.Count || FindVacancy(_buildings[index]) < 0)
+        {
+            cell.Disable();
             return;
-        var obj = buildings[index];
-        (cell as BuildingCell).UpdateCell(obj);
+        }
+        cell.UpdateCell(_buildings[index]);
     }
 
-    public void setCurrentVillager(Villager v)
+    internal void Select(Villager villager) => CurrentVillager = villager;
+
+    internal void Detach()
     {
-        currentVillager = v;
+        CurrentVillager = null;
+        _buildings.Clear();
     }
 }

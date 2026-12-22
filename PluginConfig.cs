@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using BepInEx.Configuration;
 using UnityEngine;
 
@@ -7,12 +6,10 @@ namespace ATS.RenameVillager;
 
 internal static class PluginConfig
 {
-    public static Dictionary<ConfigEntry<KeyboardShortcut>, Action> renameVillagersShortcuts = new();
-    
-    private static ConfigEntry<bool> _showOpinion = BindConfigParam("ShowOpinion", false, "Show a message with a villager's opinion");
-    public static bool ShowOpinion 
+    private static ConfigEntry<bool> _showOpinion;
+    public static bool ShowOpinion
     {
-        get => _showOpinion.Value && OpinionsManager.hasAnyOpinions();
+        get => _showOpinion.Value && OpinionsManager.HasAnyOpinions;
         set
         {
             _showOpinion.Value = value;
@@ -20,10 +17,24 @@ internal static class PluginConfig
         }
     }
 
-    public static ConfigEntry<KeyboardShortcut> ShowPanel = BindHotkey();
+    internal static ConfigEntry<KeyboardShortcut> ShowPanel { get; private set; }
 
-    private static ConfigEntry<int> _opinionThreshold = BindConfigParam("OpinionThreshold", 10, "Probability of villager's opinion (%)"); 
-    public static int OpinionThreshold 
+    private static ConfigEntry<int> _opinionThreshold;
+
+    internal static void Initialize()
+    {
+        _showOpinion = BindConfigParam("ShowOpinion", false, "Show a message with a villager's opinion");
+        _opinionThreshold = BindConfigParam("OpinionThreshold", 10, "Probability of villager's opinion (%)");
+        ShowPanel = BindHotkey();
+    }
+
+    internal static void Reset()
+    {
+        ShowPanel = null;
+        _showOpinion = null;
+        _opinionThreshold = null;
+    }
+    public static int OpinionThreshold
     {
         get => _opinionThreshold.Value;
         set
@@ -36,23 +47,18 @@ internal static class PluginConfig
     private static ConfigEntry<KeyboardShortcut> BindHotkey()
     {
         var renameVillagersPanelHotkeyDefault = new KeyboardShortcut(KeyCode.F9, Array.Empty<KeyCode>());
-        var bind = BindConfigParam(
+        return BindConfigParam(
             "RenameVillagersPanel",
             renameVillagersPanelHotkeyDefault,
             "Show Rename Villagers Panel"
         );
 
-        renameVillagersShortcuts.Add(
-            bind,
-            Plugin.ShowPanel
-        );
-        return bind;
     }
 
 
     private static ConfigEntry<T> BindConfigParam<T>(string configDefinitionName, T defaultValue, string description)
     {
-        var configDefinition = new ConfigDefinition(PluginInfo.PLUGIN_NAME, configDefinitionName);
+        var configDefinition = new ConfigDefinition(MyPluginInfo.PLUGIN_NAME, configDefinitionName);
         var configDescription = new ConfigDescription(description, null, []);
         var bind = Plugin.Instance.Config.Bind<T>(
             configDefinition,

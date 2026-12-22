@@ -1,76 +1,81 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
+using System.Text;
 using Eremite.Characters.Villagers;
 using Eremite.Services;
-using UnityEngine;
 
 namespace ATS.RenameVillager;
 
 internal static class OpinionsManager
 {
-    private static readonly Dictionary<string, List<string>> _opinions = new();
-    private static readonly System.Random _random = new();
+    private const string _happy = "[happy]";
+    private const string _normal = "[normal]";
+    private const string _sad = "[sad]";
+    private static readonly Dictionary<string, List<string>> Opinions = new(StringComparer.Ordinal);
+    private static readonly System.Random Generator = new();
+
+    internal static void Clear() => Opinions.Clear();
+    internal static bool HasAnyOpinions => Opinions.Count != 0;
+    internal static int CountFor(string header) => Opinions.TryGetValue(header, out var lines) ? lines.Count : 0;
 
     public static void LoadOpinions(string path)
     {
-        _opinions.Clear();
+        Clear();
 
-        if (!File.Exists(path)) return;
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(path, new UTF8Encoding(false, true));
+        }
+        catch (FileNotFoundException) { return; }
+        catch (DirectoryNotFoundException) { return; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        {
+            Plugin.LogWarning($"opinions.ini: {error.GetType().Name} ({error.HResult}){Environment.NewLine}{error.StackTrace}");
+            return;
+        }
 
-        string? currentKey = null;
-
-        foreach (var line in File.ReadAllLines(path))
+        string currentKey = null;
+        int rejected = 0;
+        foreach (var line in lines)
         {
             var trimmed = line.Trim();
 
             if (string.IsNullOrWhiteSpace(trimmed)) continue;
 
-            if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
+            if (trimmed.StartsWith("[", StringComparison.Ordinal))
             {
-                currentKey = trimmed.Trim('[', ']');
-                if (!_opinions.ContainsKey(currentKey))
-                    _opinions[currentKey] = new List<string>();
+                currentKey = trimmed is _happy or _normal or _sad ? trimmed : null;
+                if (currentKey == null) rejected++;
             }
-            else if (currentKey != null)
+            else if (currentKey != null && trimmed.IndexOf((char)0) < 0)
             {
-                var value = trimmed;
-                if (!string.IsNullOrWhiteSpace(value))
-                    _opinions[currentKey].Add(value);
+                if (!Opinions.TryGetValue(currentKey, out var entries))
+                    Opinions[currentKey] = entries = new List<string>();
+                entries.Add(trimmed);
             }
+            else rejected++;
         }
+        if (rejected > 0) Plugin.LogWarning($"opinions.ini: ignored {rejected} invalid lines");
     }
 
     public static string GetRandomOpinion(Villager villager)
     {
-        if (string.IsNullOrWhiteSpace(villager.externalName) ) return null;
+        if (!villager || !villager.raceModel || string.IsNullOrWhiteSpace(villager.externalName)
+            || Serviceable.EffectsService == null) return null;
 
-        if (_random.Next(100) >= PluginConfig.OpinionThreshold) return null;
+        if (Generator.Next(100) >= PluginConfig.OpinionThreshold) return null;
 
         int resolve = villager.raceModel.initialResolve.RoundToInt() + villager.GetResolveImpact();
         var threshold = Serviceable.EffectsService.GetReputationTreshold(villager.raceModel);
 
-        string key = resolve >= threshold ? "happy" : resolve <= 0 ? "sad" : "normal";
-        
-        if (!_opinions.TryGetValue(key, out var list) || list.Count == 0) return null;
-        
-        var opinion = list[_random.Next(list.Count)];
+        var key = resolve >= threshold ? _happy : resolve <= 0 ? _sad : _normal;
+
+        if (!Opinions.TryGetValue(key, out var list)) return null;
+
+        var opinion = list[Generator.Next(list.Count)];
 
         return $"{villager.externalName} {opinion}";
-    }
-
-    public static string getTotals()
-    {
-        var ret = "";
-        foreach (var key in _opinions.Keys)
-        {
-            ret += $"{key}: {_opinions[key].Count} opinions, ";
-        }
-        return ret;
-    }
-    
-    public static bool hasAnyOpinions()
-    {
-        return _opinions.Values.Any(list => list.Count > 0);
     }
 }

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableNETAnalyzers>false</EnableNETAnalyzers>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile only the harness, doubles and linked production sources. -->
+    <Compile Include="Stability.cs;GameDoubles.cs;Maintenance.cs" />
+    <Compile Include="../../VillagerUIPanel.cs;../../VillagerCell.cs;../../BuildinngsUIPanel.cs;../../ListHandler.cs" />
+    <Compile Include="../../Plugin.cs;../../PluginConfig.cs;../../VillagerRenameData.cs;../../OpinionsManager.cs;../../BuildingCell.cs" />
+    <PackageReference Include="HarmonyX" Version="2.7.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

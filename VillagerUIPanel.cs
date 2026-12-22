@@ -32,33 +32,40 @@ public class VillagerUIPanel : UIPanel
             if (Plugin.OverlayUiBase == null || !UIRoot || Plugin.OverlayUiBase.Enabled == value)
                 return;
 
-            UniversalUI.SetUIActive(PluginInfo.PLUGIN_GUID, value);
+            UniversalUI.SetUIActive(MyPluginInfo.PLUGIN_GUID, value);
         }
     }
 
-    private ListHandler<VillagerRenameData, VillagerCell> dataHandler;
-    private ScrollPool<VillagerCell> villagerScrollPool;
+    private ListHandler<VillagerRenameData, VillagerCell> _dataHandler;
+    private ScrollPool<VillagerCell> _scrollPool;
+    private ButtonRef _closeButton;
 
-    private ButtonRef newCloseButton;
-    // private string HotkeyString;
+    private Dictionary<int, Villager> _villagersList;
+    private readonly Dictionary<int, VillagerRenameData> _villagersData = new();
+    private readonly List<VillagerRenameData> _ordered = new();
 
-    private static Dictionary<int, Villager> _villagersList = new();
-    private static Dictionary<int, VillagerRenameData> _villagersData = new();
+    internal void Detach()
+    {
+        _villagersList = null;
+        _villagersData.Clear();
+        _ordered.Clear();
+    }
 
     public VillagerUIPanel(UIBase owner, Dictionary<int, Villager> villagers, string hotkey) :
         base(owner)
     {
-        if (newCloseButton != null)
+        if (_closeButton != null)
         {
-            newCloseButton.ButtonText.text = hotkey;
+            _closeButton.ButtonText.text = hotkey;
         }
 
-        setVillagers(villagers);
+        _villagersList = villagers;
     }
 
     private void SyncVillagers()
     {
-        var idsToRemove = _villagersData.Keys.Except(_villagersList.Keys).ToList();
+        var idsToRemove = _villagersData.Keys.Where(id => !_villagersList.TryGetValue(id, out var current)
+            || !current || current.state == null || !ReferenceEquals(current, _villagersData[id].villager)).ToList();
         foreach (var id in idsToRemove)
         {
             _villagersData.Remove(id);
@@ -66,11 +73,19 @@ public class VillagerUIPanel : UIPanel
 
         foreach (var villager in _villagersList.Values)
         {
-            if (!_villagersData.ContainsKey(villager.Id))
+            if (villager && villager.state != null && !_villagersData.ContainsKey(villager.Id))
             {
                 _villagersData[villager.Id] = new VillagerRenameData(villager);
             }
         }
+
+        _ordered.Clear();
+        _ordered.AddRange(_villagersData.Values);
+        _ordered.Sort(static (left, right) =>
+        {
+            var race = string.Compare(left.villager.Race, right.villager.Race, StringComparison.CurrentCulture);
+            return race != 0 ? race : left.villager.Id.CompareTo(right.villager.Id);
+        });
     }
 
     public override void ConstructUI()
@@ -84,81 +99,61 @@ public class VillagerUIPanel : UIPanel
         UIFactory.SetLayoutElement(refreshButton.GameObject, minWidth: 50, minHeight: 25, flexibleWidth: 9999);
         RuntimeHelper.SetColorBlock((Selectable)refreshButton.Component, darkColor,
             Color.gray, Color.black);
-        refreshButton.OnClick += RefreshButton_OnClick;
+        refreshButton.OnClick += Plugin.RefreshRoster;
 
-        GameObject closeHolder = this.TitleBar.transform.Find("CloseHolder").gameObject;
-        GameObject closeButtonObj = closeHolder.transform.Find("CloseButton")?.gameObject;
+        var holder = TitleBar.transform.Find("CloseHolder");
+        if (!holder) return;
+        GameObject closeHolder = holder.gameObject;
+        var close = holder.Find("CloseButton");
+        GameObject closeButtonObj = close ? close.gameObject : null;
 
         if (closeButtonObj != null)
         {
             closeButtonObj.Destroy();
 
-            newCloseButton = UIFactory.CreateButton(closeHolder, "CloseButton", "X");
-
-            GameObject gameObject4 = newCloseButton.Component.gameObject;
-            UIFactory.SetLayoutElement(gameObject4, minWidth: 25, minHeight: 25, 0, preferredWidth: 10);
-            RuntimeHelper.SetColorBlock(newCloseButton.Component, new Color(0.63f, 0.32f, 0.31f),
+            _closeButton = UIFactory.CreateButton(closeHolder, "CloseButton", "X");
+            UIFactory.SetLayoutElement(_closeButton.Component.gameObject, minWidth: 25, minHeight: 25, 0, preferredWidth: 10);
+            RuntimeHelper.SetColorBlock(_closeButton.Component, new Color(0.63f, 0.32f, 0.31f),
                 new Color(0.81f, 0.25f, 0.2f), new Color(0.6f, 0.18f, 0.16f));
-            newCloseButton.OnClick += (Action)(() => this.ShowPanel());
+            _closeButton.OnClick += Plugin.ShowPanel;
         }
         else
         {
-            Plugin.LogInfo("ButtonRef и UnityEngine.UI.Button не найдены.");
+            Plugin.LogWarning("ButtonRef и UnityEngine.UI.Button не найдены.");
         }
 
 
         refreshButton.Component.transform.SetSiblingIndex(closeHolder.transform.GetSiblingIndex());
     }
 
-    void RefreshButton_OnClick()
-    {
-        RefreshPanel();
-    }
-
     protected override void ConstructPanelContent()
     {
-        dataHandler = new ListHandler<VillagerRenameData, VillagerCell>(() =>
-        {
-            SyncVillagers();
-            return _villagersData.Count;
-        }, SetCell);
-        villagerScrollPool = UIFactory.CreateScrollPool<VillagerCell>(this.ContentRoot, "VillagersList",
-            out GameObject scrollObj, out GameObject scrollContent, darkColor);
-        villagerScrollPool.Initialize(dataHandler);
-        // UIFactory.SetLayoutElement(scrollObj, flexibleHeight: 9999);
+        _dataHandler = new ListHandler<VillagerRenameData, VillagerCell>(() => _ordered.Count, SetCell);
+        _scrollPool = UIFactory.CreateScrollPool<VillagerCell>(ContentRoot, "VillagersList", out _, out _, darkColor);
+        _scrollPool.Initialize(_dataHandler);
     }
 
     private void SetCell(VillagerCell cell, int index)
     {
-        if (index >= _villagersData.Count)
+        if (index >= _ordered.Count || !Plugin.Owns(_ordered[index].villager))
+        {
+            cell.Disable();
             return;
-        var sortedVillagers = _villagersData.Values
-            .OrderBy(v => v.villager.Race) 
-            .ThenBy(v => v.villager.Id) 
-            .ToList();
-        var obj = sortedVillagers[index];
-        
-        cell.UpdateCell(obj);
+        }
+        cell.UpdateCell(_ordered[index]);
     }
 
     public void RefreshPanel()
     {
+        if (_villagersList == null || !UIRoot) return;
         SyncVillagers();
-        dataHandler.RefreshData();
-        villagerScrollPool.Refresh(true, true);
+        _dataHandler.RefreshData();
+        _scrollPool.Refresh(true, true);
     }
 
     public void ShowPanel()
     {
         ShowMenu = !ShowMenu;
-        // SyncVillagers();
         RefreshPanel();
-    }
-
-    public void setVillagers(Dictionary<int, Villager> villagers)
-    {
-        _villagersList = villagers;
-        _villagersData.Clear();
-        SyncVillagers();
     }
 }

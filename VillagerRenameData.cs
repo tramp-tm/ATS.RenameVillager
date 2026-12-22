@@ -15,7 +15,7 @@ public class VillagerRenameData(Villager villager)
 
     public void UpdateName(string input)
     {
-        if (!villager)
+        if (!villager || villager.state == null || !villager.view || !villager.IsAlive())
         {
             return;
         }
@@ -36,7 +36,7 @@ public class VillagerRenameData(Villager villager)
 
     public string getName()
     {
-        return villager?.externalName ?? "";
+        return villager ? villager.externalName ?? "" : "";
     }
 
     public void pick()
